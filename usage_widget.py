@@ -55,7 +55,7 @@ except Exception:  # noqa: BLE001
 import logging
 from logging.handlers import RotatingFileHandler
 
-VERSION = "1.9.15"
+VERSION = "1.10.0"
 FROZEN = getattr(sys, "frozen", False)          # PyInstaller exe로 실행 중
 EXE_NAME = "AIUsageWidget.exe"
 APP_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
@@ -76,6 +76,10 @@ def acquire_single_instance():
 
 # ---------------------------------------------------------------- 설정
 CODEXBAR_CLI = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "CodexBar" / "codexbar-cli.exe"
+# Gemini 한도는 Antigravity CLI(agy)를 직접 실행해서 읽는다. 로그인 토큰을 꺼내 쓰는 방식(CodexBar의 antigravity 조회 포함)은 구글 약관이 막는다.
+AGY_CLI = Path(os.environ["LOCALAPPDATA"]) / "agy" / "bin" / "agy.exe"
+AGY_TIMEOUT = 45
+GEMINI_SEC = 290                      # 주간 한도라 천천히 오름 → 5분에 한 번이면 충분
 # 적응형 폴링: 사용률이 오르는 중이면 빠르게, 멈춰 있으면 느리게, 조회 실패면 물러남
 BOOT_DELAY_SEC = 120                  # 부팅 자동 실행(--boot) 시 첫 조회까지 대기
 REFRESH_FAST = 60                     # 직전 조회보다 5시간 사용률이 올랐을 때
@@ -120,6 +124,7 @@ PROVIDERS_ALL = [
     # key, 표시명, 강조색, 고양이 몸색, 고양이 무늬색
     ("claude", "Claude", "#f28c6b", "#f4a460", "#d98a3f"),
     ("codex", "GPT", "#4a4a4a", "#d3cfc9", "#7d7d7d"),   # OpenAI 브랜드(흑백)에 맞춰 차콜 + 연회색 고양이
+    ("gemini", "Gemini", "#4c7fe0", "#b9cdf3", "#6b8fd6"),
 ]
 THEME_NOW = "light"
 
@@ -162,10 +167,16 @@ def resolve_theme(setting):
     return ("dark" if windows_is_dark() else "light") if setting == "auto" else setting
 
 
-def apply_layout(show_claude=True, show_gpt=True):
-    """표시할 제공자에 맞춰 카드/미니 폭을 다시 계산한다. 둘 다 끄면 Claude는 남긴다."""
+def shown_flags(state):
+    """설정에서 표시할 제공자. Gemini는 따로 고르지 않았으면 Antigravity CLI가 깔려 있을 때만 켠다."""
+    return {"claude": state.get("show_claude", True), "codex": state.get("show_gpt", True),
+            "gemini": state.get("show_gemini", AGY_CLI.exists())}
+
+
+def apply_layout(flags):
+    """표시할 제공자에 맞춰 카드/미니 폭을 다시 계산한다. 모두 끄면 Claude는 남긴다."""
     global PROVIDERS, W, MINI_W
-    flags = {"claude": show_claude, "codex": show_gpt}
+    flags = dict(flags)
     if not any(flags.values()):
         flags["claude"] = True
     PROVIDERS = [p for p in PROVIDERS_ALL if flags.get(p[0], True)]
@@ -225,6 +236,7 @@ CAT_PX_MINI = 2
 TIPS = {
     "title": "{name} 사용량. 색: 초록 50% 미만 · 노랑 50~80% · 빨강 80% 이상",
     "title_codex": "GPT 사용량 = Codex·ChatGPT Work 에이전트 한도 (일반 채팅은 한도가 없어 해당 없음). 색: 초록 <50% · 노랑 50~80% · 빨강 80%+",
+    "title_gemini": "Gemini 사용량 = Antigravity의 Gemini 모델 한도 (Antigravity CLI가 알려주는 값). 색: 초록 <50% · 노랑 50~80% · 빨강 80%+",
     "primary": "5시간 창: 최근 5시간 동안 쓴 비율. 100%가 되면 표시된 시각에 0%로 리셋\n안쪽 얇은 회색 링 = 창의 시간이 얼마나 지났는지 (사용률보다 앞서 있으면 여유)",
     "secondary": "7일 창: 최근 7일 동안 쓴 비율. 5시간 창과 별도로 계산",
     "fable": "Fable 모델 전용 주간 한도. 7일 전체 한도보다 먼저 차는 경우가 많음",
@@ -254,12 +266,12 @@ def custom_sprite(kind, frame, size):
     return None
 # 부드러운 캐릭터 색 (몸, 무늬, 볼터치) - Claude는 주황 계열, GPT는 흑백 계열
 SMOOTH_COLORS = {
-    "smooth": {"claude": ("#f6b27a", "#e08c4a", "#ffb7c5"), "codex": ("#d9d5cf", "#7d7d7d", "#ffc9d4")},
-    "black":  {"claude": ("#4a4240", "#2b2523", "#f29ab0"), "codex": ("#3d3d3d", "#1f1f1f", "#f0a4b8")},
-    "calico": {"claude": ("#fff4e6", "#e08c4a", "#ffb7c5"), "codex": ("#f4f1ec", "#5a5a5a", "#ffc9d4")},
-    "dog":    {"claude": ("#f3c68f", "#c98a4a", "#ffb7c5"), "codex": ("#e6e2dc", "#6f6f6f", "#ffc9d4")},
-    "rabbit": {"claude": ("#fbe3cf", "#f2a37c", "#ffb7c5"), "codex": ("#efece8", "#8a8a8a", "#ffc9d4")},
-    "blob":   {"claude": ("#f6a986", "#e07d58", "#ffd1c2"), "codex": ("#c9c5bf", "#7d7d7d", "#eadfd8")},
+    "smooth": {"claude": ("#f6b27a", "#e08c4a", "#ffb7c5"), "codex": ("#d9d5cf", "#7d7d7d", "#ffc9d4"), "gemini": ("#bcd0f5", "#6b8fd6", "#ffc9d4")},
+    "black":  {"claude": ("#4a4240", "#2b2523", "#f29ab0"), "codex": ("#3d3d3d", "#1f1f1f", "#f0a4b8"), "gemini": ("#38425c", "#1f2638", "#f0a4b8")},
+    "calico": {"claude": ("#fff4e6", "#e08c4a", "#ffb7c5"), "codex": ("#f4f1ec", "#5a5a5a", "#ffc9d4"), "gemini": ("#f3f6fd", "#6b8fd6", "#ffc9d4")},
+    "dog":    {"claude": ("#f3c68f", "#c98a4a", "#ffb7c5"), "codex": ("#e6e2dc", "#6f6f6f", "#ffc9d4"), "gemini": ("#c9d8f6", "#6b8fd6", "#ffc9d4")},
+    "rabbit": {"claude": ("#fbe3cf", "#f2a37c", "#ffb7c5"), "codex": ("#efece8", "#8a8a8a", "#ffc9d4"), "gemini": ("#dfe8fb", "#86a3de", "#ffc9d4")},
+    "blob":   {"claude": ("#f6a986", "#e07d58", "#ffd1c2"), "codex": ("#c9c5bf", "#7d7d7d", "#eadfd8"), "gemini": ("#a9c2f2", "#6b8fd6", "#dfe6fb")},
 }
 
 
@@ -274,14 +286,14 @@ def pct_color(p):
     return C_OK
 
 
-def window_elapsed(win):
+def window_elapsed(win, now=None):
     """창(5시간/7일)에서 시간이 얼마나 지났는지 0~1. 리셋 시각이나 창 길이를 모르면 None."""
     try:
         ra, mins = win.get("resets_at"), win.get("window_minutes")
         if not ra or not mins:
             return None
         t = datetime.fromisoformat(ra.replace("Z", "+00:00"))
-        remain = (t - datetime.now(timezone.utc)).total_seconds() / 60
+        remain = (t - (now or datetime.now(timezone.utc))).total_seconds() / 60
         return max(0.0, min(1.0, 1 - remain / mins))
     except (ValueError, TypeError):
         return None
@@ -364,6 +376,43 @@ def fetch_usage(keys=("claude", "codex")):
         else:
             errors[prov] = item.get("error") or "no data"
     return result, errors
+
+
+def parse_gemini(d, now=None):
+    """`agy usage --json` 출력 → CodexBar와 같은 모양. agy는 '남은 비율'을 주므로 쓴 비율로 뒤집는다. 못 읽은 창은 뺀다."""
+    usage, pace = {}, {}
+    now = now or datetime.now(timezone.utc)
+    for g in (((d.get("command") or {}).get("data") or {}).get("groups") or []):
+        if "gemini" not in (g.get("name") or "").lower():
+            continue                      # Claude·GPT 묶음은 Antigravity 안의 별도 한도
+        for b in g.get("buckets") or []:
+            left, w = b.get("remaining_fraction"), f"{b.get('window', '')} {b.get('id', '')}".lower()
+            # 5시간 창은 아직 실제 출력을 못 봤다(주간 한도만 있는 계정으로 확인) → 이름에 5h/five/hour가 있으면 5시간으로 본다
+            key, mins = (("secondary", 10080) if "week" in w else
+                         ("primary", 300) if any(t in w for t in ("5h", "five", "hour")) else (None, 0))
+            if key is None or not isinstance(left, (int, float)):
+                continue
+            pct = min(100.0, max(0.0, (1 - left) * 100))
+            win = {"used_percent": pct, "window_minutes": mins}
+            if b.get("reset_time"):
+                win["resets_at"] = b["reset_time"]
+                gone = window_elapsed(win, now)
+                if gone is not None and gone >= 0.03:       # 창이 막 시작됐을 땐 예측이 튀어서 뺀다
+                    delta = pct - gone * 100
+                    pace[key] = {"willLastToReset": delta <= 0,
+                                 "stage": "ahead" if delta > 6 else "behind" if delta < -6 else "ontrack"}
+            usage[key] = win
+    if not usage:
+        raise RuntimeError("Gemini 한도를 출력에서 찾지 못함")
+    return dict(usage, login_method="Antigravity", updated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"), _pace=pace)
+
+
+def fetch_gemini():
+    out = subprocess.run([str(AGY_CLI), "usage", "--json"], capture_output=True, stdin=subprocess.DEVNULL, timeout=AGY_TIMEOUT,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), encoding="utf-8", errors="replace")
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or out.stdout).strip()[-200:] or f"exit {out.returncode}")
+    return parse_gemini(json.loads(out.stdout))
 
 
 TOAST_PS1 = APP_DIR / "toast.ps1"
@@ -916,7 +965,8 @@ class Widget(tk.Tk):
         self._hist = {k: [] for k, *_ in PROVIDERS_ALL}        # (time, 5h%) 최근 기록 → 소진 속도
         self._last_rise = {k: time.time() for k, *_ in PROVIDERS_ALL}   # 마지막으로 사용률이 오른 시각
         self._stretch_until = {k: 0.0 for k, *_ in PROVIDERS_ALL}       # 리셋 직후 기지개 종료 시각
-        apply_layout(self.state.get("show_claude", True), self.state.get("show_gpt", True))
+        apply_layout(shown_flags(self.state))
+        self._gemini_busy, self._gemini_at, self._gemini_err = False, 0.0, {}
         self._buttons = {}
 
         self.f_title = font("Paperlogy-7Bold.ttf", 19)
@@ -985,6 +1035,7 @@ class Widget(tk.Tk):
         self.char_var = S(value=st("char", CHAR_DEFAULT))
         self.claude_var = B(value=st("show_claude", True))
         self.gpt_var = B(value=st("show_gpt", True))
+        self.gemini_var = B(value=shown_flags(self.state)["gemini"])
         self.mini_var = B(value=self.mini)
         self.alpha_var = tk.DoubleVar(value=st("alpha", 1.0))
         self.theme_var = S(value=st("theme", "auto"))
@@ -1004,7 +1055,7 @@ class Widget(tk.Tk):
 
         kw = dict(tearoff=0, bg=CARD, fg=INK, activebackground=MENU_HL, activeforeground=INK)
         self.menu = tk.Menu(self, **kw)
-        self.menu.add_command(label="지금 새로고침", command=self.refresh)
+        self.menu.add_command(label="지금 새로고침", command=lambda: self.refresh(manual=True))
         self.menu.add_checkbutton(label="미니 모드 (더블클릭으로 전환)", variable=self.mini_var,
                                   command=lambda: self.toggle_mini(self.mini_var.get()))
         self.menu.add_separator()
@@ -1074,6 +1125,8 @@ class Widget(tk.Tk):
         chk(f, "GPT 표시 (Codex·ChatGPT Work 한도)", self.gpt_var, self._toggle_providers)
         v = self.hide5_vars["codex"]
         chk(f, "5시간 한도 숨기기 (Pro 등 주간 한도만 있는 요금제)", v, setter(HIDE5_KEY["codex"], v))
+        head(f, "Gemini")
+        chk(f, "Gemini 표시 (Antigravity 한도 · Antigravity CLI 설치·로그인 필요)", self.gemini_var, self._toggle_providers)
 
         f = page("캐릭터")
         head(f, "캐릭터 스타일")
@@ -1155,13 +1208,13 @@ class Widget(tk.Tk):
         return self.state.get("char", CHAR_DEFAULT)
 
     def _toggle_providers(self):
-        c, g = self.claude_var.get(), self.gpt_var.get()
-        if not c and not g:          # 둘 다 끄면 아무것도 안 남으므로 마지막 하나는 되돌림
+        c, g, m = self.claude_var.get(), self.gpt_var.get(), self.gemini_var.get()
+        if not (c or g or m):        # 모두 끄면 아무것도 안 남으므로 하나는 되돌림
             self.claude_var.set(True)
             c = True
-        self.state["show_claude"], self.state["show_gpt"] = c, g
+        self.state.update(show_claude=c, show_gpt=g, show_gemini=m)
         self._save_state()
-        apply_layout(c, g)
+        apply_layout(shown_flags(self.state))
         self._base_key = None
         self._apply_geometry()
         self.refresh()
@@ -1273,7 +1326,7 @@ class Widget(tk.Tk):
     def _refresh_theme(self):
         """설정(auto/light/dark)에 맞는 팔레트를 적용하고 바뀌었으면 다시 그린다."""
         if apply_theme(resolve_theme(self.state.get("theme", "auto"))):
-            apply_layout(self.state.get("show_claude", True), self.state.get("show_gpt", True))
+            apply_layout(shown_flags(self.state))
             self._build_menu()
             self._base_key = None
             self._last_frame_key = None
@@ -1357,7 +1410,7 @@ class Widget(tk.Tk):
         if hit == "close":
             self.destroy()
         elif hit == "refresh":
-            self.refresh()
+            self.refresh(manual=True)
 
     def _enter(self, _e=None):
         self._hover = True
@@ -1389,21 +1442,58 @@ class Widget(tk.Tk):
         self.menu.tk_popup(e.x_root, y if top - rh >= 0 else e.y_root)
 
     # ------------------------------------------------------------ 데이터
-    def refresh(self):
+    def refresh(self, manual=False):
+        shown = tuple(k for k, *_ in PROVIDERS)
+        if "gemini" in shown:
+            self._refresh_gemini(manual)
+        keys = tuple(k for k in shown if k != "gemini")
+        if not keys:                 # Gemini만 표시 중
+            self._next_fetch = time.monotonic() + REFRESH_IDLE
+            return
         if self._fetching:
             return
         self._fetching = True
-        threading.Thread(target=self._fetch_bg, daemon=True).start()
+        threading.Thread(target=self._fetch_bg, args=(keys,), daemon=True).start()
 
-    def _fetch_bg(self):
+    def _refresh_gemini(self, manual=False):
+        """Claude·GPT 조회와 따로 돈다: agy가 느리거나 실패해도 서로 기다리거나 물러나지 않게."""
+        if self._gemini_busy or (not manual and time.monotonic() - self._gemini_at < GEMINI_SEC and self._gemini_at):
+            return
+        self._gemini_busy, self._gemini_at = True, time.monotonic()
+
+        def run():
+            try:
+                u, err = fetch_gemini(), None
+            except Exception as ex:  # noqa: BLE001
+                u, err = None, str(ex) or type(ex).__name__
+            self.after(0, self._apply_gemini, u, err)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _apply_gemini(self, u, err):
+        self._gemini_busy = False
+        self._gemini_err = {"gemini": err} if err else {}
+        self.errors = {**{k: v for k, v in self.errors.items() if k != "gemini"}, **self._gemini_err}
+        if err:
+            log.info("provider gemini: %s", err[:160])
+            return
+        self._check_alerts({"gemini": u})
+        self._track_rate({"gemini": u})
+        self.usage["gemini"] = u
+        self.state.setdefault("ok_at", {})["gemini"] = time.time()
+        if len(PROVIDERS) == 1:
+            self.last_ok = datetime.now()
+        self.state["last_usage"] = self.usage
+        self._save_state()
+
+    def _fetch_bg(self, keys):
         try:
-            data, errors = fetch_usage(tuple(k for k, *_ in PROVIDERS))
+            data, errors = fetch_usage(keys)
             self.after(0, self._apply, data, errors, None)
         except Exception as ex:  # noqa: BLE001
             self.after(0, self._apply, None, {}, str(ex))
 
     def _pcts_snapshot(self):
-        return tuple(main_window(self.usage.get(k) or {}).get("used_percent") for k, *_ in PROVIDERS)
+        return tuple(main_window(self.usage.get(k) or {}).get("used_percent") for k, *_ in PROVIDERS if k != "gemini")
 
     def _schedule_next(self, ok):
         """적응형 간격 결정. ok=False면 백오프."""
@@ -1442,12 +1532,13 @@ class Widget(tk.Tk):
         else:
             self.error = err or "조회 실패"
             log.warning("fetch failed: %s", self.error)
-        self.errors = errors or {}
+        errors = errors or {}
+        self.errors = {**errors, **self._gemini_err}
         if "authentication required" in (self.errors.get("codex") or "").lower():
             self._maybe_refresh_codex()
-        for prov, msg in self.errors.items():
+        for prov, msg in errors.items():
             log.info("provider %s: %s", prov, msg[:160])
-        self._schedule_next(ok=not (self.errors or self.error))
+        self._schedule_next(ok=not (errors or self.error))
 
     def _track_rate(self, data):
         """5시간 사용률 기록 → 캐릭터 걷는 속도(소진 속도)와 쉬기/잠자기 판정에 사용."""
@@ -1830,7 +1921,7 @@ class Widget(tk.Tk):
     def _fail_note(self):
         """조회 실패 중인 제공자를 상태줄 문구로 (값은 그대로 컬러 표시)."""
         names = {k: n for k, n, *_ in PROVIDERS}
-        failed = list(self.errors) if self.error is None else [k for k, *_ in PROVIDERS]
+        failed = [k for k in names if k in self.errors or (self.error is not None and k != "gemini")]
         if not failed:
             return None
         ok_at = self.state.get("ok_at") or {}
@@ -1839,6 +1930,9 @@ class Widget(tk.Tk):
             err = (self.errors.get(k) or self.error or "").lower()
             if k == "codex" and "authentication required" in err and codex_token_expired():
                 parts.append("GPT 토큰 갱신 중")   # 10일 만료 → 위젯이 자동 갱신
+                continue
+            if k == "gemini" and ("authentication" in err or "not signed in" in err or "not logged in" in err):
+                parts.append("Gemini 로그인 필요 · 터미널에서 agy login")
                 continue
             if "expired" in err or "re-authenticate" in err or "credentials is off" in err or "not logged in" in err:
                 parts.append(f"{names.get(k, k)} 재로그인 필요 · 우클릭 → 설정 → 문제 해결")
@@ -1972,7 +2066,7 @@ class Widget(tk.Tk):
             tx = ox + (40 if self.char != "none" else 4)
             d.text((tx * S, 4 * S), name, font=self.f_title, fill=accent)
             title_end = tx + d.textlength(name, font=self.f_title) / S
-            tips.append((ox, 2, tx + 90, 40, TIPS["title_codex"] if key == "codex" else TIPS["title"].format(name=name)))
+            tips.append((ox, 2, tx + 90, 40, TIPS.get(f"title_{key}") or TIPS["title"].format(name=name)))
             sub = "오래된 값 (1시간 이상 조회 실패)" if stale and u else (u.get("login_method") or "")
             d.text((tx * S, 29 * S), sub, font=self.f_tiny, fill=C_WARN if stale and u else INK_SOFT)
 

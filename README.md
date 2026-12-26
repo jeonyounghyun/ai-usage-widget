@@ -1,9 +1,10 @@
 # AI Usage Widget 🐱
 
-**Claude와 GPT를 얼마나 썼는지** 화면 한구석에 항상 떠 있는 작은 카드로 보여주는 Windows 위젯입니다.
+**Claude·GPT·Gemini를 얼마나 썼는지** 화면 한구석에 항상 떠 있는 작은 카드로 보여주는 Windows 위젯입니다.
 
 - **보이는 것**: claude.ai 채팅 + Claude Code 사용량(둘이 한도를 공유), GPT의 Codex·ChatGPT Work 사용량
-- **해당 없음**: ChatGPT 일반 채팅은 한도가 없어 셀 것이 없고, Gemini 채팅 한도는 조회할 방법이 공개되어 있지 않음
+- **Gemini(선택)**: [Antigravity CLI](https://antigravity.google/docs/install?tab=cli)를 설치하고 `agy login`을 해 두면 Antigravity의 Gemini 한도가 자동으로 보임. Gemini 앱 채팅 한도와 같은지는 확인되지 않음
+- **해당 없음**: ChatGPT 일반 채팅은 한도가 없어 셀 것이 없음
 - Claude Code나 Codex를 **쓰지 않아도** 됩니다. 로그인만 해 두면 채팅 사용량이 보입니다.
 
 ![preview](docs/preview.png)
