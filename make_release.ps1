@@ -13,14 +13,14 @@ $files = @("처음_읽어주세요.html", "install.bat", "install.ps1", "configu
 # py 런처만 있고 Python이 없는 경우가 있어 실제 실행되는 것을 고른다
 $py = $null; $pyArgs = @()
 $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"   # 런처의 stderr 출력이 스크립트를 멈추지 않게
-foreach ($c in @(@("py", @("-3")), @("python", @()))) {
+foreach ($c in @(@("py", @("-3")), @("python", @()), @("$env:LOCALAPPDATA\Python\bin\python.exe", @()))) {
     if (Get-Command $c[0] -ErrorAction SilentlyContinue) {
-        & cmd /c "$($c[0]) $($c[1] -join ' ') -c `"import sys`" >nul 2>&1"
+        & cmd /c "$($c[0]) $($c[1] -join ' ') -c `"import PyInstaller, PIL`" >nul 2>&1"
         if ($LASTEXITCODE -eq 0) { $py = $c[0]; $pyArgs = $c[1]; break }
     }
 }
 $ErrorActionPreference = $prev
-if (-not $py) { throw "Python not found" }
+if (-not $py) { throw "Python with PyInstaller and Pillow not found" }
 # exe 빌드 (Python 없이 실행). numpy는 Pillow가 있으면 쓰는 선택 부품이라 빼서 크기를 줄인다
 Remove-Item dist/exe/AIUsageWidget.exe -ErrorAction SilentlyContinue
 $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
