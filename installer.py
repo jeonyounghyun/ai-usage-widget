@@ -4,6 +4,7 @@
   AIUsageWidget.exe --setup        → 설치 창 (이미 된 단계는 건너뜀)
   AIUsageWidget.exe --relogin      → Claude 다시 로그인만
   AIUsageWidget.exe --gpt          → GPT 연결만
+  AIUsageWidget.exe --relogin-gpt  → GPT 다시 로그인만 (계정 바꾸기)
   AIUsageWidget.exe --uninstall    → 제거
 테스트용: 환경변수 AIW_SETUP_ANSWERS="gpt=y,autostart=y,login=skip" 가 있으면 질문에 자동으로 답한다.
 """
@@ -263,7 +264,8 @@ class SetupWindow(tk.Tk):
     def __init__(self, mode):
         super().__init__()
         self.mode = mode
-        self.title({"setup": "AI 사용량 위젯 설치", "relogin": "Claude 다시 로그인", "gpt": "GPT 연결"}[mode])
+        self.title({"setup": "AI 사용량 위젯 설치", "relogin": "Claude 다시 로그인", "gpt": "GPT 연결",
+                    "relogin-gpt": "GPT 다시 로그인"}[mode])
         self.configure(bg=CARD)
         self.resizable(False, False)
         try:
@@ -276,7 +278,8 @@ class SetupWindow(tk.Tk):
                  font=(FONT, 10)).pack(anchor="w", padx=22)
         box = tk.Frame(self, bg=CARD)
         box.pack(fill="x", padx=18, pady=(12, 4))
-        wanted = {"setup": [s[0] for s in STEPS], "relogin": ["claude"], "gpt": ["gpt", "config"]}[mode]
+        wanted = {"setup": [s[0] for s in STEPS], "relogin": ["claude"], "gpt": ["gpt", "config"],
+                  "relogin-gpt": ["gpt"]}[mode]
         self.rows = {}
         for key, name, desc in STEPS:
             if key not in wanted:
@@ -485,6 +488,9 @@ class SetupWindow(tk.Tk):
             elif self.mode == "gpt":
                 self.do_config(self.do_gpt(ask_first=False))
                 self.say("위젯이 켜져 있으면 우클릭 → '지금 새로고침'을 누르세요.")
+            elif self.mode == "relogin-gpt":
+                self.do_gpt(ask_first=False, force=True)
+                self.say("위젯이 켜져 있으면 우클릭 → '지금 새로고침'을 누르세요.")
         except Exception as ex:  # noqa: BLE001
             slog(f"[{self.mode}] error: {ex!r}")
             self.say(f"예상하지 못한 오류: {ex}")
@@ -591,7 +597,28 @@ class SetupWindow(tk.Tk):
         self.step("claude", "warn", "로그인이 확인되지 않았습니다 — 나중에 위젯 우클릭 → 설정 → 문제 해결 → Claude 다시 로그인")
         return True
 
-    def do_gpt(self, ask_first):
+    def codex_login(self, codex):
+        """codex login. 새 로그인이 저장됐으면 True.
+        codex login은 시작하자마자 auth.json을 지우므로, 임시 CODEX_HOME에서 로그인하고 성공했을 때만 바꿔 넣는다 (취소하면 원래 로그인 유지)."""
+        tmp = CODEX_AUTH.parent / "aiw-login"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        old = os.environ.get("CODEX_HOME")
+        os.environ["CODEX_HOME"] = str(tmp)
+        try:
+            self.hidden_login(codex, ["login"], "ChatGPT")
+            if not (tmp / "auth.json").exists():
+                return False
+            os.replace(tmp / "auth.json", CODEX_AUTH)
+            return True
+        finally:
+            if old is None:
+                os.environ.pop("CODEX_HOME", None)
+            else:
+                os.environ["CODEX_HOME"] = old
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def do_gpt(self, ask_first, force=False):
         """GPT 연결. 표시할 제공자 목록을 돌려준다."""
         if ask_first:
             ans = self.ask("gpt", "Codex나 ChatGPT Work를 쓰시나요?\n(채팅만 쓰면 한도가 없어 볼 숫자가 없습니다)",
@@ -617,24 +644,35 @@ class SetupWindow(tk.Tk):
         if not codex:
             self.blocked("gpt", "Node.js / Codex CLI")
             return ["claude"]
-        need = not CODEX_AUTH.exists()
+        need, renewed = not CODEX_AUTH.exists(), False
         if not need:
             configure_codexbar(["claude", "codex"])
             err = probe("codex")
             if err and re.search(r"authentication|not logged|auth|expired|401|unauthorized|account not found", err, re.I):
                 run(f'cmd /c ""{codex}" logout"', timeout=60)
                 need = True
+            elif force:
+                if self.ask("relogingpt", ("로그인은 정상입니다." if not err else "로그인 파일은 있지만 조회를 확인하지 못했습니다.") + " 그래도 다시 로그인할까요? (다른 계정으로 바꿀 때)\n"
+                                          "Codex도 같은 로그인을 쓰므로 함께 바뀝니다.",
+                            [("y", "다시 로그인"), ("n", "그만두기")]) != "y":
+                    self.step("gpt", "ok", "로그인 정상 (변경 없음)")
+                    return ["claude", "codex"]
+                need = True
         if need:
             ans = self.ask("gptlogin", "[로그인 시작]을 누르면 브라우저가 열립니다.\nChatGPT 계정으로 로그인하면 자동으로 넘어갑니다.",
                            [("go", "로그인 시작"), ("skip", "나중에")])
             if ans == "go":
                 self.step("gpt", "run", "브라우저에서 로그인 진행 중…")
-                self.hidden_login(codex, ["login"], "ChatGPT")
+                renewed = self.codex_login(codex)
+                slog(f"[{self.mode}] codex auth renewed: {renewed}")
         if not CODEX_AUTH.exists():
             self.step("gpt", "warn", "GPT 로그인이 확인되지 않았습니다 — 나중에 위젯 우클릭 → 설정 → 문제 해결 → GPT 연결하기")
             return ["claude"]
+        if force and not renewed:
+            self.step("gpt", "warn", "다시 로그인하지 않았습니다 (원래 로그인 그대로)")
+            return ["claude", "codex"]
         set_state("show_gpt", True)
-        self.step("gpt", "ok", "연결됨")
+        self.step("gpt", "ok", "다시 로그인 완료" if force else "연결됨")
         return ["claude", "codex"]
 
     def do_config(self, providers):

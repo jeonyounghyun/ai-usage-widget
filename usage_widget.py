@@ -1148,6 +1148,7 @@ class Widget(tk.Tk):
         f = page("문제 해결")
         btn(f, "점검 실행 (어디가 막혔는지 확인)", lambda: self._run_tool("doctor.bat"))
         btn(f, "Claude 다시 로그인", lambda: self._run_tool("relogin.bat"))
+        btn(f, "GPT 다시 로그인", lambda: self._run_tool("connect_gpt.bat", "--relogin-gpt"))
         btn(f, "GPT 연결하기 (설치·로그인)", lambda: self._run_tool("connect_gpt.bat"))
         btn(f, "설치 다시 하기 (된 단계는 건너뜀)", lambda: self._run_tool("install.bat"))
         if self._is_python_install():
@@ -1181,10 +1182,11 @@ class Widget(tk.Tk):
                 return
         self._set("click_through", self.ct_var.get())
 
-    def _run_tool(self, name):
-        """문제 해결 도구 실행. exe면 exe 자신의 모드(--doctor 등), 파이썬 설치본이면 폴더의 배치 파일."""
+    def _run_tool(self, name, mode=None):
+        """문제 해결 도구 실행. exe면 exe 자신의 모드(--doctor 등), 파이썬 설치본이면 폴더의 배치 파일.
+        mode: 배치 파일은 같지만 exe 모드가 따로 있을 때 (GPT 다시 로그인)"""
         if FROZEN:
-            mode = {"doctor.bat": "--doctor", "relogin.bat": "--relogin", "connect_gpt.bat": "--gpt",
+            mode = mode or {"doctor.bat": "--doctor", "relogin.bat": "--relogin", "connect_gpt.bat": "--gpt",
                     "uninstall.bat": "--uninstall", "install.bat": "--setup"}[name]
             env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
             subprocess.Popen([sys.executable, mode], creationflags=0x00000008 | 0x00000200, close_fds=True, env=env)
@@ -2458,7 +2460,7 @@ if __name__ == "__main__":
     if "--doctor" in sys.argv:
         run_doctor()
         sys.exit(0)
-    modes = {"--setup": "setup", "--relogin": "relogin", "--gpt": "gpt", "--uninstall": "uninstall"}
+    modes = {"--setup": "setup", "--relogin": "relogin", "--gpt": "gpt", "--relogin-gpt": "relogin-gpt", "--uninstall": "uninstall"}
     mode = next((m for a, m in modes.items() if a in sys.argv), None)
     if FROZEN and mode is None and (Path(sys.executable).resolve().parent != INSTALL_DIR.resolve() or not CODEXBAR_CLI.exists()):
         mode = "setup"      # 받은 exe를 처음 실행했거나, 사용량 읽는 도구가 없음 → 설치 창

@@ -166,7 +166,10 @@ function Do-GptConnect {
     if (-not $need) {
         [void](Configure-CodexBar "claude,codex")
         $err = Probe-Provider "codex"
-        if (-not $err) { Say "  GPT는 이미 로그인되어 있습니다 (조회 확인)." }
+        if (-not $err) {
+            Say "  GPT는 이미 로그인되어 있습니다 (조회 확인)."
+            if ($Gpt -and (Ask "그래도 다시 로그인할까요? 다른 계정으로 바꿀 때만 Y (Codex 로그인도 함께 바뀝니다) [Y/N]") -match "^[Yy]") { $need = $true }
+        }
         elseif ($err -match "authentication|not logged|auth|expired|401|unauthorized|account not found") {
             Say "  GPT 로그인 파일은 있지만 조회가 거부되었습니다 ($err). 다시 로그인합니다."
             & (Resolve-Exe "codex") logout 2>&1 | Out-Null
@@ -175,7 +178,15 @@ function Do-GptConnect {
     }
     if ($need) {
         Say "  브라우저가 열리면 ChatGPT 계정으로 로그인하세요. 끝나면 이 창으로 자동으로 돌아옵니다."
+        # codex login은 시작하자마자 auth.json을 지운다 → 임시 폴더에서 로그인하고 성공했을 때만 바꿔 넣는다
+        $tmp = "$env:USERPROFILE\.codex\aiw-login"; $oldHome = $env:CODEX_HOME
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $tmp -Force | Out-Null
+        $env:CODEX_HOME = $tmp
         [void](Run-Interactive ('"' + (Resolve-Exe "codex") + '" login'))
+        $env:CODEX_HOME = $oldHome
+        if (Test-Path "$tmp\auth.json") { Move-Item "$tmp\auth.json" "$env:USERPROFILE\.codex\auth.json" -Force }
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
     if (-not (Test-Path "$env:USERPROFILE\.codex\auth.json")) { Warn "GPT 로그인이 확인되지 않았습니다. 나중에 connect_gpt.bat 을 다시 실행하세요."; return $false }
     Set-WidgetState "show_gpt" $true
